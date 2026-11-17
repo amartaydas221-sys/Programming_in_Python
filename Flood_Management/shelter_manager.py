@@ -1,4 +1,4 @@
-# Implemented by Sazid Ahmed Ekram
+
 from file_handler import load_shelters, save_shelters, load_families
 # This is the menu linked to the main.py
 def menu():

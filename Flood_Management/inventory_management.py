@@ -1,4 +1,4 @@
-#Implimentation-Borshon Debnath
+
 import json
 from inventory_management import InventoryItem
 class InventoryItem:

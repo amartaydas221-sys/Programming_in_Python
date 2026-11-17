@@ -1,4 +1,4 @@
-# Implemented by Sazid Ahmed Ekram
+
 class ShelterManagement:
     # Initialize by the parameterized constructors
     def __init__(self, shelterId, shelterName, district, capacity):

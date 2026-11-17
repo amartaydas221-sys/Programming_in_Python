@@ -1,4 +1,4 @@
-#Implemented By Sazid Ahmed Ekram
+
 from file_handler import load_data, save_data
 from database import distribute_relief
 from datetime import date

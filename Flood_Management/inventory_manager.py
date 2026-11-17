@@ -1,4 +1,4 @@
-#Implementation-Borshon Debnath
+
 from file_handler import load_inventory, save_inventory
 
 # Inventory Menu

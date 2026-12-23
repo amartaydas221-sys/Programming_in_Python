@@ -1,5 +1,39 @@
 const app = document.getElementById("app");
 let notice = "";
+let analysisAssessment = null;
+
+const analysisImages = [
+    {
+        file: "classification_confusion_matrices.png",
+        title: "Classification Confusion Matrices",
+        alt: "Confusion matrices for the notebook's classification models.",
+        description: "True and predicted labels for each classification model.",
+    },
+    {
+        file: "classification_roc_and_accuracy.png",
+        title: "ROC Curves and Accuracy Comparison",
+        alt: "ROC curves and a grouped chart comparing cross-validation and test accuracy.",
+        description: "ROC curves and cross-validation versus test accuracy.",
+    },
+    {
+        file: "decision_tree_shelter_prediction.png",
+        title: "Decision Tree: Shelter Prediction",
+        alt: "Decision tree diagram showing shelter prediction rules.",
+        description: "The decision rules used by the notebook's shelter prediction tree.",
+    },
+    {
+        file: "linear_regression_actual_vs_predicted.png",
+        title: "Linear Regression: Actual vs. Predicted Damage",
+        alt: "Scatter plot comparing actual and predicted damage scores against an ideal-fit line.",
+        description: "Actual damage scores compared with linear-regression predictions.",
+    },
+    {
+        file: "random_forest_feature_importance.png",
+        title: "Random Forest Feature Importance",
+        alt: "Horizontal bar chart ranking features by Random Forest importance.",
+        description: "Relative importance of features in the notebook's Random Forest.",
+    },
+];
 
 const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({
     "&": "&amp;",
@@ -40,6 +74,75 @@ function table(headers, rows, emptyMessage) {
 
 function stat(title, value) {
     return `<div class="card"><h3>${escapeHtml(title)}</h3><p class="number">${escapeHtml(value)}</p></div>`;
+}
+
+function barList(items, labelKey, valueKey) {
+    const maximum = Math.max(1, ...items.map((item) => item[valueKey]));
+    return items.map((item) => `<div class="bar-row">
+        <div class="bar-label"><span>${escapeHtml(item[labelKey])}</span>
+            <strong>${escapeHtml(item[valueKey])}</strong></div>
+        <div class="bar-track"><span style="width:${Math.round(item[valueKey] / maximum * 100)}%"></span></div>
+    </div>`).join("");
+}
+
+function barFigure(title, description, items, labelKey, valueKey, maximum, formatValue) {
+    const rows = items.map((item) => {
+        const value = Number(item[valueKey]);
+        const width = maximum > 0 ? Math.min(100, value / maximum * 100) : 0;
+        return `<div class="chart-row">
+            <div class="bar-label"><span>${escapeHtml(item[labelKey])}</span>
+                <strong>${escapeHtml(formatValue(value))}</strong></div>
+            <div class="bar-track"><span style="width:${width}%"></span></div>
+        </div>`;
+    }).join("");
+    return `<figure class="card analysis-figure">
+        <figcaption><h3>${escapeHtml(title)}</h3><p class="analysis-note">${escapeHtml(description)}</p></figcaption>
+        ${rows || '<p class="analysis-note">No chart data available.</p>'}
+    </figure>`;
+}
+
+function confusionMatrixFigure(modelName, accuracy, matrix, labels) {
+    const maximum = Math.max(1, ...matrix.flat());
+    const rows = matrix.map((row, rowIndex) => `<tr>
+        <th scope="row">${escapeHtml(labels[rowIndex])}</th>
+        ${row.map((count) => {
+            const strength = count / maximum;
+            const background = `rgba(2, 132, 199, ${0.12 + strength * 0.68})`;
+            const color = strength > 0.55 ? "white" : "#1e293b";
+            return `<td style="background:${background};color:${color}">${escapeHtml(count)}</td>`;
+        }).join("")}
+    </tr>`).join("");
+    return `<figure class="card analysis-figure">
+        <figcaption><h3>${escapeHtml(modelName)}</h3>
+            <p class="analysis-note">Test accuracy: ${escapeHtml(accuracy)}%</p>
+        </figcaption>
+        <div class="table-container"><table class="confusion-matrix">
+            <caption>Actual labels are rows; predicted labels are columns</caption>
+            <thead><tr><th scope="col">Actual \\ Predicted</th>
+                ${labels.map((label) => `<th scope="col">${escapeHtml(label)}</th>`).join("")}
+            </tr></thead><tbody>${rows}</tbody>
+        </table></div>
+    </figure>`;
+}
+
+function imageGallery() {
+    const figures = analysisImages.map((image) => {
+        const source = `/Image/${encodeURIComponent(image.file)}`;
+        return `<figure class="analysis-image-card">
+            <a href="${source}" target="_blank" rel="noopener">
+                <img src="${source}" alt="${escapeHtml(image.alt)}" loading="lazy" decoding="async">
+            </a>
+            <figcaption>
+                <h4>${escapeHtml(image.title)}</h4>
+                <p>${escapeHtml(image.description)}</p>
+            </figcaption>
+        </figure>`;
+    }).join("");
+    return `<section class="card analysis-image-gallery">
+        <h3>Saved ML Figures</h3>
+        <p class="analysis-note">These notebook figures are shown from the project Image folder. Their saved scores may use a different dataset or split than the live analysis above.</p>
+        <div class="analysis-image-grid">${figures}</div>
+    </section>`;
 }
 
 async function dashboard() {
@@ -223,7 +326,212 @@ async function reports() {
         <section class="card"><h3>Relief Distribution History</h3>${table(["ID", "Date", "Family", "Package"], historyRows, "No distribution history available.")}</section>`;
 }
 
-const pages = { dashboard, families, inventory, shelters, distribution, reports };
+async function analysis() {
+    const report = await api("analysis");
+    const cleaning = report.cleaning;
+    const metrics = report.model_metrics;
+    const needRows = report.relief_needs.map((item) => `<tr>
+        <td>${escapeHtml(item.item)}</td><td>${escapeHtml(item.households)}</td>
+        <td>${escapeHtml(item.percentage)}%</td>
+    </tr>`).join("");
+    const areaRows = report.shelter_by_area.map((item) => `<tr>
+        <td>${escapeHtml(item.area_type)}</td><td>${escapeHtml(item.households)}</td>
+        <td>${escapeHtml(item.needs_shelter)}</td><td>${escapeHtml(item.shelter_percentage)}%</td>
+    </tr>`).join("");
+    const depthRows = report.depth_damage.map((item) => `<tr>
+        <td>${escapeHtml(item.water_depth)}</td><td>${escapeHtml(item.damage_severity)}</td>
+        <td>${escapeHtml(item.households)}</td>
+    </tr>`).join("");
+    const classRows = ["No shelter needed", "Needs shelter"].map((label) => {
+        const result = metrics.random_forest_report[label];
+        return `<tr><td>${escapeHtml(label)}</td>
+            <td>${(result.precision * 100).toFixed(1)}%</td>
+            <td>${(result.recall * 100).toFixed(1)}%</td>
+            <td>${(result["f1-score"] * 100).toFixed(1)}%</td></tr>`;
+    }).join("");
+    const benchmarkRows = (metrics.supervised_benchmark || []).map((item) => `<tr>
+        <td>${escapeHtml(item.model_name)}</td>
+        <td>${escapeHtml(item.accuracy)}%</td>
+        <td>${escapeHtml(item.precision)}</td>
+        <td>${escapeHtml(item.recall)}</td>
+        <td>${escapeHtml(item.f1_score)}</td>
+    </tr>`).join("");
+    const trainTestRows = (metrics.supervised_benchmark || []).map((item) => `<tr>
+        <td>${escapeHtml(item.model_name)}</td>
+        <td>${Number(item.train_accuracy).toFixed(2)}</td>
+        <td>${Number(item.accuracy).toFixed(2)}</td>
+        <td>${Number(item.accuracy_gap).toFixed(2)}</td>
+    </tr>`).join("");
+    const regressionRows = (metrics.regression_benchmark || []).map((item) => `<tr>
+        <td>${escapeHtml(item.model_name)}</td>
+        <td>${escapeHtml(item.mae)}</td>
+        <td>${escapeHtml(item.mse)}</td>
+        <td>${escapeHtml(item.rmse)}</td>
+        <td>${escapeHtml(item.r2_score)}</td>
+    </tr>`).join("");
+    const reliefAreaRows = (report.relief_by_area || []).map((item) => `<tr>
+        <td>${escapeHtml(item.area_type)}</td><td>${escapeHtml(item.households)}</td>
+        ${Object.values(item.needs).map((count) => `<td>${escapeHtml(count)}</td>`).join("")}
+    </tr>`).join("");
+    const reliefItemNames = report.relief_needs.map((item) => item.item);
+    const damageSummaryRows = (report.damage_summary || []).map((item) => `<tr>
+        <td>${escapeHtml(item.damage_severity)}</td>
+        <td>${escapeHtml(item.average_water_depth)}</td>
+        <td>${escapeHtml(item.average_household_size)}</td>
+        <td>${escapeHtml(item.shelter_requests)}</td>
+        <td>${escapeHtml(item.households)}</td>
+        <td>${escapeHtml(item.shelter_percentage)}%</td>
+    </tr>`).join("");
+    const perceptionBenefits = Object.keys((report.user_perception || [])[0]?.benefit_counts || {});
+    const perceptionRows = (report.user_perception || []).map((item) => `<tr>
+        <td>${escapeHtml(item.trust_level)}</td>
+        ${perceptionBenefits.map((benefit) => `<td>${escapeHtml(item.benefit_counts[benefit] || 0)}</td>`).join("")}
+    </tr>`).join("");
+    const riskRows = (metrics.risk_segments || []).map((item) => `<tr>
+        <td>${escapeHtml(item.tier)}</td>
+        <td>${escapeHtml(item.households)}</td>
+        <td>${escapeHtml(item.average_water_depth)}</td>
+        <td>${escapeHtml(item.average_damage)}</td>
+        <td>${escapeHtml(item.shelter_request_rate)}%</td>
+    </tr>`).join("");
+    const featureImportance = metrics.feature_importance || [];
+    const regressionErrors = metrics.regression_benchmark || [];
+    const riskSegments = metrics.risk_segments || [];
+    const classifierBenchmark = metrics.supervised_benchmark || [];
+    const pcaVariance = (metrics.pca_explained_variance || []).map((value, index) => ({
+        component: `Principal component ${index + 1}`,
+        variance: value * 100,
+    }));
+    const classifierMatrices = classifierBenchmark.map((item) =>
+        confusionMatrixFigure(
+            item.model_name,
+            item.accuracy,
+            item.confusion_matrix || [],
+            ["No (0)", "Yes (1)"],
+        ),
+    ).join("");
+    const assessmentModelRows = Object.entries(analysisAssessment?.classifier_predictions || {})
+        .map(([name, item]) => `<tr>
+            <td>${escapeHtml(name)}</td>
+            <td>${item.shelter_required ? "Yes" : "No"}</td>
+            <td>${escapeHtml(item.probability)}%</td>
+        </tr>`).join("");
+    const assessment = analysisAssessment ? `<section class="card assessment-result" aria-live="polite">
+        <h3>Assessment result</h3>
+        <p><strong>${analysisAssessment.shelter_required ? "Shelter review recommended" : "Shelter not predicted"}</strong>
+            · Estimated probability: ${escapeHtml(analysisAssessment.probability)}%</p>
+        <p>Estimated damage score: ${escapeHtml(analysisAssessment.predicted_damage_score)} / 3
+            · Risk tier: ${escapeHtml(analysisAssessment.vulnerability_tier)}</p>
+        ${table(["Classifier", "Shelter Predicted", "Probability"], assessmentModelRows, "No model predictions available.")}
+        <p>${escapeHtml(analysisAssessment.priority_action)}</p>
+        <p class="analysis-note">${escapeHtml(analysisAssessment.notice)}</p>
+    </section>` : "";
+
+    app.innerHTML = `${message()}<h2>Survey Analysis</h2>
+        <p class="analysis-note">Calculations and shelter assessment are based on the demonstration survey stored in the separate flood_analysis folder.</p>
+        <section class="stats">
+            ${stat("Survey Responses", cleaning.responses_before_cleaning)}
+            ${stat("Responses After Cleaning", cleaning.responses_after_cleaning)}
+            ${stat("Shelter Requests", `${report.summary.shelter_requests} (${report.summary.shelter_percentage}%)`)}
+            ${stat("Random Forest Test Accuracy", `${(metrics.random_forest_accuracy * 100).toFixed(1)}%`)}
+            ${stat("Logistic Regression Test Accuracy", `${(metrics.logistic_regression_accuracy * 100).toFixed(1)}%`)}
+        </section>
+        ${barFigure("Classifier Accuracy Comparison", `Accuracy on ${metrics.test_responses} held-out responses; scores are measured, not adjusted.`, classifierBenchmark, "model_name", "accuracy", 100, (value) => `${value.toFixed(1)}%`)}
+        <section class="confusion-matrices">
+            <h3>Confusion Matrices on Held-Out Test Set</h3>
+            <p class="analysis-note">Each matrix uses the same held-out responses as its model's accuracy score.</p>
+            <div class="confusion-matrix-grid">${classifierMatrices || '<p class="analysis-note">No confusion matrix data available.</p>'}</div>
+        </section>
+        <section class="card"><h3>Data cleaning</h3>
+            <p>Removed ${escapeHtml(cleaning.duplicates_removed)} duplicate responses and
+            ${escapeHtml(cleaning.invalid_responses_removed)} invalid responses; filled
+            ${escapeHtml(cleaning.missing_depth_values_filled)} missing water-depth values.</p>
+        </section>
+        <section class="analysis-grid">
+            <section class="card"><h3>Most Requested Relief</h3>
+                ${table(["Relief Item", "Households", "Share of Responses"], needRows, "No relief-demand data available.")}
+            </section>
+            <section class="card"><h3>Relief Operation Problems</h3>
+                ${barList(report.bottlenecks, "problem", "households")}
+            </section>
+        </section>
+        <section class="card"><h3>Shelter Need by Area</h3>
+            ${table(["Area", "Households", "Shelter Requests", "Request Rate"], areaRows, "No area data available.")}
+        </section>
+        <section class="card"><h3>Water Depth and Damage</h3>
+            ${table(["Reported Water Depth", "Damage Severity", "Households"], depthRows, "No flood-depth data available.")}
+        </section>
+        <section class="analysis-grid">
+            <section class="card"><h3>Relief Material Demand by Area</h3>
+                ${table(["Area", "Households", ...reliefItemNames], reliefAreaRows, "No relief-by-area data available.")}
+            </section>
+            <section class="card"><h3>Damage Severity Summary</h3>
+                ${table(["Damage", "Average Depth", "Average Household Size", "Shelter Requests", "Households", "Request Rate"], damageSummaryRows, "No damage summary available.")}
+            </section>
+        </section>
+        <section class="card"><h3>AI Trust and Website Benefit</h3>
+            ${table(["AI Trust", ...perceptionBenefits], perceptionRows, "No perception data available.")}
+        </section>
+        <section class="analysis-grid">
+            <section class="card"><h3>Random Forest: Test-Set Classification</h3>
+                <p>Evaluated on ${escapeHtml(metrics.test_responses)} held-out survey responses.</p>
+                ${table(["Class", "Precision", "Recall", "F1 Score"], classRows, "No model metrics available.")}
+            </section>
+            ${barFigure("Random Forest Feature Importance", "Relative contribution of each input feature to the fitted Random Forest.", featureImportance, "feature", "importance", Math.max(1e-9, ...featureImportance.map((item) => item.importance)), (value) => `${(value * 100).toFixed(1)}%`)}
+        </section>
+        <section class="card"><h3>Supervised Model Benchmark</h3>
+            <p class="analysis-note">Higher accuracy, precision, recall and F1 scores indicate better classification results.</p>
+            ${table(["Model", "Accuracy", "Precision", "Recall", "F1 Score"], benchmarkRows, "No benchmark data available.")}
+        </section>
+        <section class="card"><h3>Train/test overfitting check</h3>
+            <p class="analysis-note">Gap = train accuracy minus test accuracy, in percentage points. A larger positive gap can indicate overfitting; with this small survey, treat it as a rough diagnostic.</p>
+            ${table(["Model", "Train Accuracy (%)", "Test Accuracy (%)", "Gap (Train - Test)"], trainTestRows, "No train/test accuracy data available.")}
+        </section>
+        <section class="analysis-grid">
+            ${barFigure("Damage Severity Prediction Error (RMSE)", "Lower RMSE means predictions are closer to the observed damage scores.", regressionErrors, "model_name", "rmse", Math.max(1e-9, ...regressionErrors.map((item) => item.rmse)), (value) => value.toFixed(3))}
+            ${barFigure("PCA Explained Variance", "Share of data variation represented by each principal component.", pcaVariance, "component", "variance", 100, (value) => `${value.toFixed(1)}%`)}
+        </section>
+        <section class="card"><h3>Damage Severity Regression Benchmark</h3>
+            ${table(["Model", "MAE", "MSE", "RMSE", "R² Score"], regressionRows, "No regression metrics available.")}
+        </section>
+        <section class="analysis-grid">
+            ${barFigure("Households by Risk Tier", "Number of survey households assigned to each K-Means vulnerability tier.", riskSegments, "tier", "households", Math.max(1, ...riskSegments.map((item) => item.households)), (value) => `${value} households`)}
+            ${barFigure("Shelter Request Rate by Risk Tier", "Observed shelter-request share within each vulnerability tier.", riskSegments, "tier", "shelter_request_rate", 100, (value) => `${value.toFixed(1)}%`)}
+        </section>
+        <section class="card"><h3>K-Means Vulnerability Segments</h3>
+            ${table(["Risk Tier", "Households", "Average Depth", "Average Damage", "Shelter Request Rate"], riskRows, "No risk segments available.")}
+        </section>
+        ${imageGallery()}
+        <section class="card"><h3>Try a Shelter-Need Assessment</h3>
+            <form id="analysis-form">
+                <label>Area type<select name="area_type" required>
+                    <option>Urban area</option><option>Rural village</option>
+                    <option>Riverbank area</option><option>Coastal area</option><option>Char area</option>
+                </select></label>
+                <label>Floodwater depth<select name="water_depth" required>
+                    <option>Below ankle level</option><option>Ankle to knee level</option>
+                    <option>Knee to waist level</option><option>Waist to chest level</option>
+                </select></label>
+                <label>Damage severity<select name="damage_severity" required>
+                    <option>No damage</option><option>Low damage</option>
+                    <option>Medium damage</option><option>Completely destroyed</option>
+                </select></label>
+                <label>Household size<select name="household_size" required>
+                    <option>1–2 members</option><option>3–4 members</option>
+                    <option>5–6 members</option><option>7–8 members</option>
+                </select></label>
+                <label>Flood frequency in the last five years<select name="flood_frequency" required>
+                    <option>Never</option><option>Once</option>
+                    <option>2–3 times</option><option>4–5 times</option>
+                </select></label>
+                <button type="submit">Calculate Assessment</button>
+            </form>
+            ${assessment}
+            <p class="analysis-note">The sample is small and for demonstration only. Do not use these predictions to make real emergency or relief decisions.</p>
+        </section>`;
+}
+
+const pages = { dashboard, families, inventory, shelters, distribution, reports, analysis };
 
 function formObject(form) {
     const values = Object.fromEntries(new FormData(form).entries());
@@ -255,6 +563,11 @@ async function handleSubmit(event) {
         } else if (form.id === "distribution-form") {
             await api("distributions", { method: "POST", body: JSON.stringify(formObject(form)) });
             notice = "Relief package distributed successfully.";
+        } else if (form.id === "analysis-form") {
+            analysisAssessment = await api("analysis/assess", {
+                method: "POST", body: JSON.stringify(formObject(form)),
+            });
+            notice = "Shelter assessment calculated.";
         } else if (form.matches("[data-update-inventory]")) {
             await api(`inventory/${encodeURIComponent(form.dataset.updateInventory)}`, {
                 method: "PUT", body: JSON.stringify(formObject(form)),
@@ -297,7 +610,7 @@ async function render() {
     try {
         await page();
     } catch (error) {
-        app.innerHTML = `<section class="card message error"><h2>Unable to load this page</h2><p>${escapeHtml(error.message)}</p><p>Make sure XAMPP MySQL is running and restart the Python server.</p></section>`;
+        app.innerHTML = `<section class="card message error"><h2>Unable to load this page</h2><p>${escapeHtml(error.message)}</p><p>Restart the Python server and check its console for details.</p></section>`;
     }
 }
 

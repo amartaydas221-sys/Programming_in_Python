@@ -1,22 +1,15 @@
 import json
 import os
+import sqlite3
 from datetime import date
 from pathlib import Path
-
-import mysql.connector
 
 
 PROJECT_DIR = Path(__file__).resolve().parent
 DATA_DIR = PROJECT_DIR / "data"
-DB_CONFIG = {
-    "host": os.environ.get("FLOOD_DB_HOST", "127.0.0.1"),
-    "port": int(os.environ.get("FLOOD_DB_PORT", "3306")),
-    "user": os.environ.get("FLOOD_DB_USER", "root"),
-    "password": os.environ.get("FLOOD_DB_PASSWORD", ""),
-}
-DB_NAME = os.environ.get("FLOOD_DB_NAME", "flood_management")
-_initialized = False
-
+DB_PATH = Path(
+    os.environ.get("FLOOD_DB_PATH", str(DATA_DIR / "flood_management.sqlite3"))
+).expanduser()
 TABLES = {
     "families": "families",
     "inventory": "inventory",
@@ -29,91 +22,79 @@ JSON_FILES = {
     "shelters": DATA_DIR / "shelters.json",
     "distribution": DATA_DIR / "distribution.json",
 }
+_initialized = False
 
 SCHEMA = (
     """CREATE TABLE IF NOT EXISTS migration_state (
-        name VARCHAR(100) PRIMARY KEY
+        name TEXT PRIMARY KEY
     )""",
     """CREATE TABLE IF NOT EXISTS families (
-        familyId VARCHAR(100) PRIMARY KEY,
-        headName VARCHAR(255) NOT NULL,
-        phone VARCHAR(50) NOT NULL,
-        district VARCHAR(255) NOT NULL,
-        upazila VARCHAR(255) NOT NULL,
-        village VARCHAR(255) NOT NULL,
-        members INT NOT NULL,
-        children INT NOT NULL DEFAULT 0,
-        elderly INT NOT NULL DEFAULT 0,
-        disabledMembers INT NOT NULL DEFAULT 0,
-        damageLevel VARCHAR(30) NOT NULL,
-        shelterNeeded BOOLEAN NOT NULL DEFAULT FALSE,
-        receivedRelief BOOLEAN NOT NULL DEFAULT FALSE
+        familyId TEXT PRIMARY KEY,
+        headName TEXT NOT NULL,
+        phone TEXT NOT NULL,
+        district TEXT NOT NULL,
+        upazila TEXT NOT NULL,
+        village TEXT NOT NULL,
+        members INTEGER NOT NULL,
+        children INTEGER NOT NULL DEFAULT 0,
+        elderly INTEGER NOT NULL DEFAULT 0,
+        disabledMembers INTEGER NOT NULL DEFAULT 0,
+        damageLevel TEXT NOT NULL,
+        shelterNeeded INTEGER NOT NULL DEFAULT 0,
+        receivedRelief INTEGER NOT NULL DEFAULT 0
     )""",
     """CREATE TABLE IF NOT EXISTS inventory (
-        itemId VARCHAR(100) PRIMARY KEY,
-        itemName VARCHAR(255) NOT NULL,
-        quantity INT NOT NULL,
-        unit VARCHAR(100) NOT NULL,
-        minimumStock INT NOT NULL DEFAULT 0
+        itemId TEXT PRIMARY KEY,
+        itemName TEXT NOT NULL,
+        quantity INTEGER NOT NULL,
+        unit TEXT NOT NULL,
+        minimumStock INTEGER NOT NULL DEFAULT 0
     )""",
     """CREATE TABLE IF NOT EXISTS shelters (
-        shelterId INT PRIMARY KEY,
-        shelterName VARCHAR(255) NOT NULL,
-        district VARCHAR(255) NOT NULL,
-        capacity INT NOT NULL,
-        currentOccupancy INT NOT NULL DEFAULT 0,
+        shelterId INTEGER PRIMARY KEY,
+        shelterName TEXT NOT NULL,
+        district TEXT NOT NULL,
+        capacity INTEGER NOT NULL,
+        currentOccupancy INTEGER NOT NULL DEFAULT 0,
         families TEXT NOT NULL
     )""",
     """CREATE TABLE IF NOT EXISTS distributions (
-        distributionId VARCHAR(30) PRIMARY KEY,
-        date DATE NOT NULL,
-        familyId VARCHAR(100) NOT NULL,
-        headName VARCHAR(255) NOT NULL,
-        package VARCHAR(50) NOT NULL
+        distributionId TEXT PRIMARY KEY,
+        date TEXT NOT NULL,
+        familyId TEXT NOT NULL,
+        headName TEXT NOT NULL,
+        package TEXT NOT NULL
     )""",
     """CREATE TABLE IF NOT EXISTS distribution_items (
-        id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
-        distributionId VARCHAR(30) NOT NULL,
-        itemName VARCHAR(255) NOT NULL,
-        quantity INT NOT NULL,
-        unit VARCHAR(100) NOT NULL,
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        distributionId TEXT NOT NULL,
+        itemName TEXT NOT NULL,
+        quantity INTEGER NOT NULL,
+        unit TEXT NOT NULL,
         FOREIGN KEY (distributionId) REFERENCES distributions(distributionId)
             ON DELETE CASCADE
     )""",
 )
 
 
-def _connect_server():
-    return mysql.connector.connect(**DB_CONFIG)
-
-
 def _connect():
-    return mysql.connector.connect(**DB_CONFIG, database=DB_NAME)
+    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    connection = sqlite3.connect(DB_PATH, timeout=10)
+    connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA foreign_keys = ON")
+    return connection
 
 
 def _rows(cursor):
-    columns = [column[0] for column in cursor.description]
-    return [dict(zip(columns, row)) for row in cursor.fetchall()]
+    return [dict(row) for row in cursor.fetchall()]
 
 
 def initialize_database():
     global _initialized
-    server = _connect_server()
-    try:
-        cursor = server.cursor()
-        cursor.execute(
-            f"CREATE DATABASE IF NOT EXISTS `{DB_NAME}` "
-            "CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
-        )
-        server.commit()
-    finally:
-        server.close()
-
     connection = _connect()
     try:
-        cursor = connection.cursor()
         for statement in SCHEMA:
-            cursor.execute(statement)
+            connection.execute(statement)
         connection.commit()
     finally:
         connection.close()
@@ -132,7 +113,7 @@ def _migrate_json():
     try:
         cursor = connection.cursor()
         cursor.execute(
-            "SELECT 1 FROM migration_state WHERE name = %s",
+            "SELECT 1 FROM migration_state WHERE name = ?",
             ("json_import_v1",),
         )
         if cursor.fetchone():
@@ -156,12 +137,12 @@ def _migrate_json():
 
         for collection, records in imported.items():
             table = TABLES[collection]
-            cursor.execute(f"SELECT COUNT(*) FROM `{table}`")
+            cursor.execute(f"SELECT COUNT(*) FROM {table}")
             if records and cursor.fetchone()[0] == 0:
                 _replace_records(cursor, collection, records)
 
         cursor.execute(
-            "INSERT INTO migration_state (name) VALUES (%s)",
+            "INSERT INTO migration_state (name) VALUES (?)",
             ("json_import_v1",),
         )
         connection.commit()
@@ -181,10 +162,9 @@ def _replace_records(cursor, collection, records):
                 members, children, elderly, disabledMembers, damageLevel,
                 shelterNeeded, receivedRelief
             ) VALUES (
-                %(familyId)s, %(headName)s, %(phone)s, %(district)s,
-                %(upazila)s, %(village)s, %(members)s, %(children)s,
-                %(elderly)s, %(disabledMembers)s, %(damageLevel)s,
-                %(shelterNeeded)s, %(receivedRelief)s
+                :familyId, :headName, :phone, :district, :upazila, :village,
+                :members, :children, :elderly, :disabledMembers, :damageLevel,
+                :shelterNeeded, :receivedRelief
             )""",
             [
                 {
@@ -199,8 +179,7 @@ def _replace_records(cursor, collection, records):
         cursor.execute("DELETE FROM inventory")
         cursor.executemany(
             """INSERT INTO inventory (itemId, itemName, quantity, unit, minimumStock)
-               VALUES (%(itemId)s, %(itemName)s, %(quantity)s, %(unit)s,
-                       %(minimumStock)s)""",
+               VALUES (:itemId, :itemName, :quantity, :unit, :minimumStock)""",
             records,
         )
     elif collection == "shelters":
@@ -209,12 +188,13 @@ def _replace_records(cursor, collection, records):
             """INSERT INTO shelters (
                 shelterId, shelterName, district, capacity, currentOccupancy, families
             ) VALUES (
-                %(shelterId)s, %(shelterName)s, %(district)s, %(capacity)s,
-                %(currentOccupancy)s, %(families)s
+                :shelterId, :shelterName, :district, :capacity,
+                :currentOccupancy, :families
             )""",
             [
                 {
                     **record,
+                    "currentOccupancy": record.get("currentOccupancy", 0),
                     "families": json.dumps(record.get("families", [])),
                 }
                 for record in records
@@ -227,7 +207,7 @@ def _replace_records(cursor, collection, records):
             cursor.execute(
                 """INSERT INTO distributions (
                     distributionId, date, familyId, headName, package
-                ) VALUES (%s, %s, %s, %s, %s)""",
+                ) VALUES (?, ?, ?, ?, ?)""",
                 (
                     record["distributionId"],
                     record["date"],
@@ -239,7 +219,7 @@ def _replace_records(cursor, collection, records):
             cursor.executemany(
                 """INSERT INTO distribution_items (
                     distributionId, itemName, quantity, unit
-                ) VALUES (%s, %s, %s, %s)""",
+                ) VALUES (?, ?, ?, ?)""",
                 [
                     (
                         record["distributionId"],
@@ -258,23 +238,22 @@ def load_records(collection):
     _ensure_initialized()
     connection = _connect()
     try:
-        cursor = connection.cursor(dictionary=True)
+        cursor = connection.cursor()
         if collection == "distribution":
             cursor.execute(
                 "SELECT * FROM distributions ORDER BY date, distributionId"
             )
-            records = cursor.fetchall()
+            records = _rows(cursor)
             for record in records:
-                record["date"] = str(record["date"])
                 cursor.execute(
                     """SELECT itemName, quantity, unit FROM distribution_items
-                       WHERE distributionId = %s ORDER BY id""",
+                       WHERE distributionId = ? ORDER BY id""",
                     (record["distributionId"],),
                 )
-                record["items"] = cursor.fetchall()
+                record["items"] = _rows(cursor)
             return records
-        cursor.execute(f"SELECT * FROM `{TABLES[collection]}`")
-        records = cursor.fetchall()
+        cursor.execute(f"SELECT * FROM {TABLES[collection]}")
+        records = _rows(cursor)
         if collection == "families":
             for record in records:
                 record["shelterNeeded"] = bool(record["shelterNeeded"])
@@ -293,8 +272,7 @@ def replace_records(collection, records):
     _ensure_initialized()
     connection = _connect()
     try:
-        cursor = connection.cursor()
-        _replace_records(cursor, collection, records)
+        _replace_records(connection.cursor(), collection, records)
         connection.commit()
     except Exception:
         connection.rollback()
@@ -311,8 +289,8 @@ def get_families(search=""):
             term = f"%{search}%"
             cursor.execute(
                 """SELECT * FROM families
-                   WHERE familyId LIKE %s OR headName LIKE %s
-                      OR phone LIKE %s OR district LIKE %s
+                   WHERE familyId LIKE ? OR headName LIKE ?
+                      OR phone LIKE ? OR district LIKE ?
                    ORDER BY familyId""",
                 (term, term, term, term),
             )
@@ -326,16 +304,15 @@ def get_families(search=""):
 def create_family(record):
     connection = _connect()
     try:
-        cursor = connection.cursor()
-        cursor.execute(
+        connection.execute(
             """INSERT INTO families (
                 familyId, headName, phone, district, upazila, village,
                 members, children, elderly, disabledMembers, damageLevel,
                 shelterNeeded, receivedRelief
             ) VALUES (
-                %(familyId)s, %(headName)s, %(phone)s, %(district)s, %(upazila)s,
-                %(village)s, %(members)s, %(children)s, %(elderly)s,
-                %(disabledMembers)s, %(damageLevel)s, %(shelterNeeded)s, FALSE
+                :familyId, :headName, :phone, :district, :upazila, :village,
+                :members, :children, :elderly, :disabledMembers, :damageLevel,
+                :shelterNeeded, 0
             )""",
             {**record, "shelterNeeded": record["shelterNeeded"] in (True, "yes")},
         )
@@ -347,8 +324,10 @@ def create_family(record):
 def delete_family(family_id):
     connection = _connect()
     try:
-        cursor = connection.cursor()
-        cursor.execute("DELETE FROM families WHERE familyId = %s", (family_id,))
+        cursor = connection.execute(
+            "DELETE FROM families WHERE familyId = ?",
+            (family_id,),
+        )
         connection.commit()
         return cursor.rowcount > 0
     finally:
@@ -358,9 +337,9 @@ def delete_family(family_id):
 def get_inventory():
     connection = _connect()
     try:
-        cursor = connection.cursor()
-        cursor.execute("SELECT * FROM inventory ORDER BY itemName")
-        return _rows(cursor)
+        return _rows(
+            connection.execute("SELECT * FROM inventory ORDER BY itemName")
+        )
     finally:
         connection.close()
 
@@ -368,11 +347,9 @@ def get_inventory():
 def create_inventory(record):
     connection = _connect()
     try:
-        cursor = connection.cursor()
-        cursor.execute(
+        connection.execute(
             """INSERT INTO inventory (itemId, itemName, quantity, unit, minimumStock)
-               VALUES (%(itemId)s, %(itemName)s, %(quantity)s, %(unit)s,
-                       %(minimumStock)s)""",
+               VALUES (:itemId, :itemName, :quantity, :unit, :minimumStock)""",
             record,
         )
         connection.commit()
@@ -383,10 +360,9 @@ def create_inventory(record):
 def update_inventory(item_id, record):
     connection = _connect()
     try:
-        cursor = connection.cursor()
-        cursor.execute(
-            """UPDATE inventory SET quantity = %s, minimumStock = %s
-               WHERE itemId = %s""",
+        cursor = connection.execute(
+            """UPDATE inventory SET quantity = ?, minimumStock = ?
+               WHERE itemId = ?""",
             (record["quantity"], record["minimumStock"], item_id),
         )
         connection.commit()
@@ -398,8 +374,10 @@ def update_inventory(item_id, record):
 def delete_inventory(item_id):
     connection = _connect()
     try:
-        cursor = connection.cursor()
-        cursor.execute("DELETE FROM inventory WHERE itemId = %s", (item_id,))
+        cursor = connection.execute(
+            "DELETE FROM inventory WHERE itemId = ?",
+            (item_id,),
+        )
         connection.commit()
         return cursor.rowcount > 0
     finally:
@@ -409,9 +387,9 @@ def delete_inventory(item_id):
 def get_shelters():
     connection = _connect()
     try:
-        cursor = connection.cursor()
-        cursor.execute("SELECT * FROM shelters ORDER BY shelterId")
-        shelters = _rows(cursor)
+        shelters = _rows(
+            connection.execute("SELECT * FROM shelters ORDER BY shelterId")
+        )
         for shelter in shelters:
             shelter["families"] = json.loads(shelter["families"])
         return shelters
@@ -422,11 +400,10 @@ def get_shelters():
 def create_shelter(record):
     connection = _connect()
     try:
-        cursor = connection.cursor()
-        cursor.execute(
+        connection.execute(
             """INSERT INTO shelters (
                 shelterId, shelterName, district, capacity, currentOccupancy, families
-            ) VALUES (%s, %s, %s, %s, 0, '[]')""",
+            ) VALUES (?, ?, ?, ?, 0, '[]')""",
             (
                 record["shelterId"],
                 record["shelterName"],
@@ -442,17 +419,15 @@ def create_shelter(record):
 def update_shelter(shelter_id, record):
     connection = _connect()
     try:
-        cursor = connection.cursor()
-        cursor.execute(
-            "SELECT currentOccupancy FROM shelters WHERE shelterId = %s",
+        shelter = connection.execute(
+            "SELECT currentOccupancy FROM shelters WHERE shelterId = ?",
             (shelter_id,),
-        )
-        shelter = cursor.fetchone()
-        if shelter is None or int(record["capacity"]) < shelter[0]:
+        ).fetchone()
+        if shelter is None or int(record["capacity"]) < shelter["currentOccupancy"]:
             return False
-        cursor.execute(
-            """UPDATE shelters SET shelterName = %s, district = %s, capacity = %s
-               WHERE shelterId = %s""",
+        cursor = connection.execute(
+            """UPDATE shelters SET shelterName = ?, district = ?, capacity = ?
+               WHERE shelterId = ?""",
             (
                 record["shelterName"],
                 record["district"],
@@ -469,9 +444,9 @@ def update_shelter(shelter_id, record):
 def delete_shelter(shelter_id):
     connection = _connect()
     try:
-        cursor = connection.cursor()
-        cursor.execute(
-            "DELETE FROM shelters WHERE shelterId = %s AND currentOccupancy = 0",
+        cursor = connection.execute(
+            """DELETE FROM shelters
+               WHERE shelterId = ? AND currentOccupancy = 0""",
             (shelter_id,),
         )
         connection.commit()
@@ -487,10 +462,9 @@ def get_distributions():
         cursor.execute("SELECT * FROM distributions ORDER BY date DESC, distributionId")
         records = _rows(cursor)
         for record in records:
-            record["date"] = str(record["date"])
             cursor.execute(
                 """SELECT itemName, quantity, unit FROM distribution_items
-                   WHERE distributionId = %s ORDER BY id""",
+                   WHERE distributionId = ? ORDER BY id""",
                 (record["distributionId"],),
             )
             record["items"] = _rows(cursor)
@@ -503,13 +477,12 @@ def distribute_relief(family_id, packages):
     _ensure_initialized()
     connection = _connect()
     try:
-        connection.start_transaction()
-        cursor = connection.cursor(dictionary=True)
-        cursor.execute(
-            "SELECT * FROM families WHERE familyId = %s FOR UPDATE",
+        connection.execute("BEGIN IMMEDIATE")
+        cursor = connection.cursor()
+        family = cursor.execute(
+            "SELECT * FROM families WHERE familyId = ?",
             (family_id,),
-        )
-        family = cursor.fetchone()
+        ).fetchone()
         if family is None:
             raise ValueError("Family not found.")
         if family["receivedRelief"]:
@@ -527,12 +500,11 @@ def distribute_relief(family_id, packages):
         package = packages[package_name]
         items = []
         for item_name, quantity in package.items():
-            cursor.execute(
+            item = cursor.execute(
                 """SELECT itemName, quantity, unit FROM inventory
-                   WHERE itemName = %s COLLATE utf8mb4_unicode_ci FOR UPDATE""",
+                   WHERE itemName = ? COLLATE NOCASE""",
                 (item_name,),
-            )
-            item = cursor.fetchone()
+            ).fetchone()
             if item is None:
                 raise ValueError(f"{item_name} is not available in inventory.")
             if item["quantity"] < quantity:
@@ -541,24 +513,23 @@ def distribute_relief(family_id, packages):
 
         for item_name, quantity, _ in items:
             cursor.execute(
-                """UPDATE inventory SET quantity = quantity - %s
-                   WHERE itemName = %s COLLATE utf8mb4_unicode_ci""",
+                "UPDATE inventory SET quantity = quantity - ? WHERE itemName = ? COLLATE NOCASE",
                 (quantity, item_name),
             )
 
         cursor.execute(
-            """SELECT COALESCE(MAX(CAST(SUBSTRING(distributionId, 2) AS UNSIGNED)), 0) + 1
+            """SELECT COALESCE(MAX(CAST(SUBSTR(distributionId, 2) AS INTEGER)), 0) + 1
                AS next_id FROM distributions"""
         )
         distribution_id = f"D{cursor.fetchone()['next_id']:03}"
         cursor.execute(
-            "UPDATE families SET receivedRelief = TRUE WHERE familyId = %s",
+            "UPDATE families SET receivedRelief = 1 WHERE familyId = ?",
             (family_id,),
         )
         cursor.execute(
             """INSERT INTO distributions (
                 distributionId, date, familyId, headName, package
-            ) VALUES (%s, %s, %s, %s, %s)""",
+            ) VALUES (?, ?, ?, ?, ?)""",
             (
                 distribution_id,
                 date.today().isoformat(),
@@ -570,7 +541,7 @@ def distribute_relief(family_id, packages):
         cursor.executemany(
             """INSERT INTO distribution_items (
                 distributionId, itemName, quantity, unit
-            ) VALUES (%s, %s, %s, %s)""",
+            ) VALUES (?, ?, ?, ?)""",
             [
                 (distribution_id, item_name, quantity, unit)
                 for item_name, quantity, unit in items

@@ -1,12 +1,12 @@
 import json
 import mimetypes
+import sqlite3
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
-import mysql.connector
-
 import mysql_database as database
+from flood_analysis.analysis import analyze_survey, assess_shelter_need
 from relief_distribution import relief_package
 
 
@@ -59,14 +59,29 @@ class FloodManagementHandler(BaseHTTPRequestHandler):
                 result = database.get_dashboard()
             elif path == "/api/reports":
                 result = database.get_reports()
+            elif path == "/api/analysis":
+                try:
+                    result = analyze_survey()
+                except (OSError, RuntimeError, ValueError):
+                    self.log_error("Survey analysis failed: %s", self.path)
+                    self._send_json(
+                        {
+                            "error": (
+                                "Could not calculate survey analysis. Check the "
+                                "analysis data and dependencies."
+                            )
+                        },
+                        500,
+                    )
+                    return
             else:
                 self._send_json({"error": "Not found."}, 404)
                 return
             self._send_json(result)
-        except mysql.connector.Error:
+        except sqlite3.Error:
             self.log_error("Database request failed: %s", self.path)
             self._send_json(
-                {"error": "Could not read the database. Check that XAMPP MySQL is running."},
+                {"error": "Could not read the local database. Check the server console for details."},
                 503,
             )
 
@@ -141,21 +156,30 @@ class FloodManagementHandler(BaseHTTPRequestHandler):
                     },
                     201,
                 )
+            elif parts == ["api", "analysis", "assess"] and method == "POST":
+                self._require_fields(
+                    data,
+                    (
+                        "area_type", "water_depth", "damage_severity",
+                        "household_size", "flood_frequency",
+                    ),
+                )
+                self._send_json(assess_shelter_need(data))
             else:
                 self._send_json({"error": "Not found."}, 404)
         except (ValueError, TypeError, KeyError) as error:
             self._send_json({"error": str(error)}, 400)
         except LookupError as error:
             self._send_json({"error": str(error)}, 404)
-        except mysql.connector.IntegrityError as error:
+        except sqlite3.IntegrityError as error:
             self._send_json(
                 {"error": f"That ID already exists or is referenced by other data: {error}"},
                 409,
             )
-        except mysql.connector.Error:
+        except sqlite3.Error:
             self.log_error("Database request failed: %s", self.path)
             self._send_json(
-                {"error": "Could not update the database. Check that XAMPP MySQL is running."},
+                {"error": "Could not update the local database. Check the server console for details."},
                 503,
             )
 
@@ -187,7 +211,12 @@ class FloodManagementHandler(BaseHTTPRequestHandler):
         relative_path = Path(relative)
         is_index = relative_path.parts == ("index.html",)
         is_static = bool(relative_path.parts) and relative_path.parts[0] == "static"
-        if not is_index and not is_static:
+        is_image = (
+            bool(relative_path.parts)
+            and relative_path.parts[0] == "Image"
+            and relative_path.suffix.lower() == ".png"
+        )
+        if not is_index and not is_static and not is_image:
             self.send_error(404, "File not found.")
             return
         target = (PROJECT_DIR / relative_path).resolve()
@@ -195,13 +224,22 @@ class FloodManagementHandler(BaseHTTPRequestHandler):
             not target.is_relative_to(PROJECT_DIR)
             or not target.is_file()
             or (is_static and not target.is_relative_to(PROJECT_DIR / "static"))
+            or (
+                is_image
+                and not target.is_relative_to((PROJECT_DIR / "Image").resolve())
+            )
         ):
             self.send_error(404, "File not found.")
             return
         content_type = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+        if content_type.startswith("text/") or content_type in (
+            "application/javascript",
+            "application/json",
+        ):
+            content_type = f"{content_type}; charset=utf-8"
         body = target.read_bytes()
         self.send_response(200)
-        self.send_header("Content-Type", f"{content_type}; charset=utf-8")
+        self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -222,11 +260,10 @@ class FloodManagementHandler(BaseHTTPRequestHandler):
 def main():
     try:
         database.initialize_database()
-    except mysql.connector.Error as error:
+    except sqlite3.Error as error:
         raise SystemExit(
-            "Could not connect to XAMPP MySQL. Start MySQL in the XAMPP Control "
-            "Panel and check FLOOD_DB_HOST, FLOOD_DB_PORT, FLOOD_DB_USER, and "
-            "FLOOD_DB_PASSWORD."
+            "Could not initialize the local SQLite database. Check that the data "
+            "folder is writable or set FLOOD_DB_PATH to a writable database file."
         ) from error
     server = ThreadingHTTPServer((HOST, PORT), FloodManagementHandler)
     print(f"Flood Management is running at http://{HOST}:{PORT}")

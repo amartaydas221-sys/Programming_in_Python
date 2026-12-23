@@ -1,5 +1,6 @@
 import json
 import mimetypes
+import os
 import sqlite3
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -10,8 +11,8 @@ from flood_analysis.analysis import analyze_survey, assess_shelter_need
 from relief_distribution import relief_package
 
 
-HOST = "127.0.0.1"
-PORT = 8000
+HOST = os.environ.get("HOST", "0.0.0.0")
+PORT = int(os.environ.get("PORT", 8000))
 PROJECT_DIR = Path(__file__).resolve().parent
 MAX_REQUEST_SIZE = 1_000_000
 
